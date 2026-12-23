@@ -1815,6 +1815,8 @@ function toggleStockCat(name) {
   activeStockCat = activeStockCat === name ? '' : name;
   renderStock();
 }
+function pcs(a){return String(r2(sum(a.filter(function(p){return !isW(p);}),function(p){return Number(p.qty)||0;})));}
+function kgOf(a){return String(r2(sum(a.filter(isW),function(p){return (Number(p.qty)||0)/1000;})));}
 function renderStock() {
   renderPcChips();
   renderStockCatChips();
@@ -1829,13 +1831,13 @@ function renderStock() {
     ts = sum(db.products, function (p) { return p.qty * p.sell; }),
     tp = ts - tb,
     pct = tb > 0 ? Math.round(tp / tb * 1000) / 10 : 0;
-  $('stocksum').innerHTML = [['إجمالي سعر الشراء', money(tb), '#8c1030'], ['إجمالي سعر البيع', money(ts), '#8c1030'], ['الربح المتوقع', money(tp), tp < 0 ? '#f87171' : '#4ade80'], ['نسبة الربح', pct + '%', tp < 0 ? '#f87171' : '#4ade80']].map(function (x) {
+  $('stocksum').innerHTML = [['إجمالي سعر الشراء', money(tb), '#8c1030'], ['إجمالي سعر البيع', money(ts), '#8c1030'], ['إجمالي عدد القطع', pcs(db.products), '#8c1030']].concat(db.products.some(isW) ? [['إجمالي وزن البضاعة الموزونة (كجم)', kgOf(db.products), '#8c1030']] : []).concat([['الربح المتوقع', money(tp), tp < 0 ? '#f87171' : '#4ade80'], ['نسبة الربح', pct + '%', tp < 0 ? '#f87171' : '#4ade80']]).map(function (x) {
     return '<div class="stat"><div class="muted">' + x[0] + '</div><div class="big" style="color:' + x[2] + '">' + x[1] + '</div></div>';
   }).join('');
-  if (q && list.length !== db.products.length) {
+  if ((q || activeStockCat) && list.length !== db.products.length) {
     var fb = sum(list, function (p) { return p.qty * p.buy; }),
       fs = sum(list, function (p) { return p.qty * p.sell; });
-    $('stocksumf').textContent = 'نتيجة البحث (' + list.length + ' منتج): شراء ' + money(fb) + ' • بيع ' + money(fs) + ' • ربح ' + money(fs - fb);
+    $('stocksumf').textContent = 'نتيجة البحث (' + list.length + ' منتج • ' + pcs(list) + ' قطعة' + (list.some(isW) ? ' • ' + kgOf(list) + ' كجم' : '') + '): شراء ' + money(fb) + ' • بيع ' + money(fs) + ' • ربح ' + money(fs - fb);
   } else $('stocksumf').textContent = '';
   $('stockval').textContent = "".concat(db.products.length, " \u0645\u0646\u062A\u062C \u2022 \u0642\u064A\u0645\u0629 \u0627\u0644\u0628\u0636\u0627\u0639\u0629 \u0628\u0633\u0639\u0631 \u0627\u0644\u0634\u0631\u0627\u0621: ").concat(money(sum(db.products, function (p) {
     return p.qty * p.buy;
@@ -3985,10 +3987,17 @@ function payDebt(id) {
 }
 function remind(id) { var c=db.customers.find(function(x){return x.id===id;}); if(!c)return; var total=customerTotalBalance(id); openWaConfirm('📲 تذكير العميل بالمتبقي', c.phone, 'أهلاً '+c.name+'، إجمالي المبلغ المتبقي عليك '+money(total)+' عند '+shop()+'. يشمل آجل البيع والأقساط المسجلة. شكراً لتعاملك 🌹'); }
 function delC(id) { if(customerTotalBalance(id)>0 || db.inst.some(function(i){return i.cid===id;}))return alert('لا يمكن حذف العميل لوجود مديونية أو عقد تقسيط مرتبط به.'); if(!confirm('تحذف العميل؟'))return; db.customers=db.customers.filter(function(c){return c.id!==id;}); save(); renderCust(); }
+function delTx(k,id){
+  if(k==='sale')return voidSale(id);
+  if(k==='inst')return delInst(id);
+  if(k==='ipay')return delInstPay(id);
+  if(!confirm('تمسح التحصيل ده؟ الرصيد هيرجع زي ما كان قبله.'))return;
+  db.payments=db.payments.filter(function(p){return p.id!==id;}); save(); renderAll();
+}
 function histHTML(cid) {
   var customerInstIds=db.inst.filter(function(i){return i.cid===cid;}).map(function(i){return i.id;});
-  var ev=[].concat(db.sales.filter(function(s){return s.cid===cid&&s.debt>0;}).map(function(s){return {ts:s.ts,t:'فاتورة آجل: '+s.items.map(function(l){return esc(l.name)+'×'+l.qty;}).join('، '),a:s.debt};}),db.payments.filter(function(p){return p.cid===cid;}).map(function(p){return {ts:p.ts,t:'تحصيل آجل',a:-p.amount};}),db.inst.filter(function(i){return i.cid===cid;}).map(function(i){return {ts:i.ts,t:(isOldDebt(i)?'📝 دين قديم — ':'عقد تقسيط — ')+esc(i.name),a:Math.max(0,Number(i.remaining)||0)};}),db.instPay.filter(function(p){return customerInstIds.indexOf(p.iid)!==-1;}).map(function(p){return {ts:p.ts,t:'تحصيل قسط',a:-Number(p.amount||0)};})).sort(function(a,b){return b.ts-a.ts;});
-  return '<div class="hist">'+(ev.map(function(e){return '<div class="item" style="padding:6px"><div>'+e.t+'<div class="muted">'+new Date(e.ts).toLocaleDateString('en-GB')+'</div></div><b style="color:'+(e.a>0?'#f87171':'#4ade80')+'">'+(e.a>0?'+':'')+money(e.a)+'</b></div>';}).join('')||'<div class="muted">لا يوجد</div>')+'</div>';
+  var ev=[].concat(db.sales.filter(function(s){return s.cid===cid&&s.debt>0;}).map(function(s){return {k:'sale',id:s.id,ts:s.ts,t:'فاتورة آجل: '+s.items.map(function(l){return esc(l.name)+'×'+l.qty;}).join('، '),a:s.debt};}),db.payments.filter(function(p){return p.cid===cid;}).map(function(p){return {k:'pay',id:p.id,ts:p.ts,t:p.amount<0?'رجّعنا فلوس للعميل':'تحصيل آجل',a:-p.amount};}),db.inst.filter(function(i){return i.cid===cid;}).map(function(i){return {k:'inst',id:i.id,ts:i.ts,t:(isOldDebt(i)?'📝 دين قديم — ':'عقد تقسيط — ')+esc(i.name),a:Math.max(0,Number(i.remaining)||0)};}),db.instPay.filter(function(p){return customerInstIds.indexOf(p.iid)!==-1;}).map(function(p){return {k:'ipay',id:p.id,ts:p.ts,t:'تحصيل قسط',a:-Number(p.amount||0)};})).sort(function(a,b){return b.ts-a.ts;});
+  return '<div class="hist">'+(ev.map(function(e){return '<div class="item" style="padding:6px"><div>'+e.t+'<div class="muted">'+new Date(e.ts).toLocaleDateString('en-GB')+'</div></div><b style="color:'+(e.a>0?'#f87171':'#4ade80')+'">'+(e.a>0?'+':'')+money(e.a)+'</b> <button class="b red sm own" onclick="delTx(\''+e.k+'\',\''+e.id+'\')">✕</button></div>';}).join('')||'<div class="muted">لا يوجد</div>')+'</div>';
 }
 
 // Inventory movement rendering, including receipts and manual corrections.
